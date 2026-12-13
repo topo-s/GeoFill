@@ -1,0 +1,40 @@
+name: GeoFill Windows
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  compile:
+    runs-on: windows-2022
+    timeout-minutes: 90
+
+    steps:
+      - name: Download GeoFill
+        uses: actions/checkout@v4
+
+      - name: Install Qt 6
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.3'
+          arch: win64_msvc2022_64
+
+      - name: Compile GeoFill
+        shell: pwsh
+        run: |
+          .\build.ps1 -QtRoot $env:QT_ROOT_DIR -PluginOnly
+
+      - name: Upload GeoFill DLL
+        uses: actions/upload-artifact@v4
+        with:
+          name: GeoFill-Windows-x64
+          if-no-files-found: error
+          path: |
+            work/GeoFill.dll
+            README.md
+            LICENSE

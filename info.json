@@ -1,9 +1,17 @@
 {
-  "type":"Standard",
-  "name":"GeoFill",
-  "icon":":/CC/plugin/GeoFill/icon.svg",
-  "description":"3D point cloud denoising with edge protection and separate IDW filling of enclosed DTM gaps.",
-  "authors":[{"name":"GeoFill contributors"}],
-  "maintainers":[{"name":"GeoFill contributors"}],
-  "references":[]
+  "type": "Standard",
+  "name": "GeoFill",
+  "icon": ":/CC/plugin/GeoFill/icon.svg",
+  "description": "3D point cloud denoising with edge protection and separate IDW filling of enclosed DTM gaps.",
+  "authors": [
+    {
+      "name": "Adrian Mihai Stremțan"
+    }
+  ],
+  "maintainers": [
+    {
+      "name": "GeoFill contributors"
+    }
+  ],
+  "references": []
 }

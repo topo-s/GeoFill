@@ -1,0 +1,62 @@
+name: Publish GeoFill v0.3.0
+on:
+  push:
+    branches: ['publish/geofill-v0.3.0']
+    paths: ['.github/workflows/publish-0.3.0.yml']
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    if: github.repository == 'topo-s/GeoFill'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify the Windows build and attach the plugin to v0.3.0
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: topo-s/GeoFill
+          SOURCE: e801f84f081206324199e76db2c98e93f6666799
+          ARTIFACT: '16699639166'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/actions/runs/49170556742" --jq .conclusion)" = success
+          test "$(gh api "repos/$GH_REPO/actions/artifacts/$ARTIFACT" --jq .workflow_run.head_sha)" = "$SOURCE"
+          gh api "repos/$GH_REPO/actions/artifacts/$ARTIFACT/zip" > build.zip
+          echo '45715a7d6e8e90a5ccedce05f5cb7835688ddd8d28844d43e666a05b129e119d  build.zip' | sha256sum --check
+          python3 - <<'PY'
+          from zipfile import ZipFile, ZIP_DEFLATED
+          from pathlib import Path
+          with ZipFile('build.zip') as archive, ZipFile('GeoFill-0.3.0-Windows-x64.zip', 'w', compression=ZIP_DEFLATED) as out:
+              for name in ['GeoFill.dll', 'README.md', 'LICENSE']:
+                  paths = [p for p in archive.namelist() if p.split('/')[-1] == name]
+                  assert len(paths) == 1, (name, paths)
+                  data = archive.read(paths[0])
+                  if name == 'GeoFill.dll':
+                      assert data[:2] == b'MZ'
+                      pe = int.from_bytes(data[60:64], 'little')
+                      assert data[pe:pe+6] == b'PE\x00\x00\x64\x86'
+                      assert b'GeoFill 0.3.0' in data
+                      Path(name).write_bytes(data)
+                  out.writestr(name, data)
+          PY
+          cat > notes.md <<'END'
+          ## GeoFill 0.3.0 pentru CloudCompare 2.14.beta · Windows x64
+
+          **Denoise 3D** procesează automat nori de peste 2 milioane de puncte în blocuri cu suprapunere. Norul original se păstrează. Dimensiunea maximă depinde de memoria disponibilă.
+
+          - CPU threads pe Auto sau număr de fire ales manual.
+          - Bară de progres și anulare fără adăugarea unui rezultat parțial.
+          - Afișarea consumului de RAM, a memoriei disponibile și a timpului de procesare.
+
+          ### Instalare
+          Descărcați GeoFill-0.3.0-Windows-x64.zip și extrageți GeoFill.dll sau descărcați direct DLL-ul. Închideți CloudCompare, păstrați o copie a DLL-ului anterior în afara directorului plugins și înlocuiți fișierul din plugins. Redeschideți aplicația și selectați Plugins → GeoFill → Denoise 3D.
+
+          Compilat cu MSVC 2022 x64 și Qt 6.8.3 pentru [această revizie CloudCompare](https://github.com/CloudCompare/CloudCompare/commit/4ae45f25db668da301c77ac6456909683d30ff55). Verificați compatibilitatea cu instalarea locală. Algoritmul a fost testat pe date sintetice, inclusiv 100 de milioane de puncte. Interfața Windows necesită validare în aplicație.
+
+          Autor Adrian Mihai Stremțan · GPL-3.0-or-later
+          END
+          sha256sum GeoFill.dll GeoFill-0.3.0-Windows-x64.zip
+          gh release create v0.3.0 GeoFill-0.3.0-Windows-x64.zip GeoFill.dll --target "$SOURCE" --title "GeoFill 0.3.0 – Windows x64" --notes-file notes.md
+          gh release view v0.3.0 --json url,assets,tagName

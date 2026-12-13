@@ -1,0 +1,69 @@
+name: Publish GeoFill v0.4.0
+on:
+  push:
+    branches: ['publish/geofill-v0.4.0']
+    paths: ['.github/workflows/publish-0.4.0.yml']
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    if: github.repository == 'topo-s/GeoFill'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify the Windows build and attach the plugin to v0.4.0
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: topo-s/GeoFill
+          SOURCE: 39e2934745633903a30e3569e38ecb2cb5acace9
+          ARTIFACT: '16701932462'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/actions/runs/49175620477" --jq .conclusion)" = success
+          test "$(gh api "repos/$GH_REPO/actions/artifacts/$ARTIFACT" --jq .workflow_run.head_sha)" = "$SOURCE"
+          gh api "repos/$GH_REPO/actions/artifacts/$ARTIFACT/zip" > build.zip
+          echo 'df1d2fbdc008d635834113b112dbda94f0a60dda103a7cd02d4db17f91637b1d  build.zip' | sha256sum --check
+          gh api "repos/$GH_REPO/contents/examples/walls.xyz?ref=$SOURCE" -H "Accept: application/vnd.github.raw+json" > walls.xyz
+          echo 'ab25e13681f59c5c19f9ec4a2455746ad2bec2dbb89756219ed8f112c1b404e7  walls.xyz' | sha256sum --check
+          python3 - <<'PY'
+          from zipfile import ZipFile, ZIP_DEFLATED
+          from pathlib import Path
+          with ZipFile('build.zip') as archive, ZipFile('GeoFill-0.4.0-Windows-x64.zip', 'w', compression=ZIP_DEFLATED) as out:
+              for name in ['GeoFill.dll', 'README.md', 'LICENSE']:
+                  paths = [p for p in archive.namelist() if p.split('/')[-1] == name]
+                  assert len(paths) == 1, (name, paths)
+                  data = archive.read(paths[0])
+                  if name == 'GeoFill.dll':
+                      assert data[:2] == b'MZ'
+                      pe = int.from_bytes(data[60:64], 'little')
+                      assert data[pe:pe+6] == b'PE\x00\x00\x64\x86'
+                      assert b'GeoFill 0.4.0' in data
+                      Path(name).write_bytes(data)
+                  out.writestr(name, data)
+              out.write('walls.xyz', 'examples/walls.xyz')
+          PY
+          cat > notes.md <<'END'
+          ## GeoFill 0.4.0 pentru CloudCompare 2.14.beta · Windows x64
+
+          - **Denoise 3D → Edge preservation** verifică orientarea suprafețelor la două raze pentru a limita rotunjirea muchiilor.
+          - **Walls, lines and corners** estimează plane verticale, segmente și colțuri, păstrează coordonata Z a punctelor și creează rezultatul separat. Setează **Projection strength** la 0 pentru extragere fără deplasarea punctelor.
+          - **Before / After** permite comparația în XY, XZ și YZ cu zoom și deplasare sincronizate.
+          - **Save RMS CSV** și **Save DXF** exportă raportul pe pereți și contururile în coordonate globale. DXF-ul reprezintă o proiecție la o cotă comună.
+
+          ### Instalare și verificare
+
+          Închide CloudCompare. Mută vechiul GeoFill.dll în afara directorului plugins și copiază noul GeoFill.dll în plugins. Redeschide aplicația.
+
+          Încarcă fișierul examples/walls.xyz din ZIP cu coloanele X, Y, Z în metri. Selectează norul și deschide **Plugins → GeoFill → Walls, lines and corners**. Cu setările implicite, exemplul are patru segmente și un colț. Pentru date reale începe cu o secțiune orizontală din norul original, cu axa Z verticală.
+
+          Pe exemplul sintetic cu 5.928 de puncte, RMS față de planele ajustate a scăzut de la 2,97 la 0,76 mm. Verifică separat precizia absolută cu puncte de control. Interfața necesită validare în CloudCompare pe Windows.
+
+          Compilat cu MSVC 2022 x64 și Qt 6.8.3 pentru [această revizie CloudCompare](https://github.com/CloudCompare/CloudCompare/commit/4ae45f25db668da301c77ac6456909683d30ff55). [Manual și setări](https://github.com/topo-s/GeoFill/blob/v0.4.0/README.md)
+
+          Autor Adrian Mihai Stremțan · GPL-3.0-or-later
+          END
+          sha256sum GeoFill.dll GeoFill-0.4.0-Windows-x64.zip
+          gh release create v0.4.0 GeoFill-0.4.0-Windows-x64.zip GeoFill.dll --target "$SOURCE" --title "GeoFill 0.4.0 – Windows x64" --notes-file notes.md
+          gh release view v0.4.0 --json url,assets,tagName

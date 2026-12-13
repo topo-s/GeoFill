@@ -1,10 +1,34 @@
-# GeoFill
+# GeoFill 0.3.0
 
-Plugin experimental pentru CloudCompare 2.14.beta · C++17 · Qt 6 · OpenMP opțional · GPL-3.0-or-later
+Plugin experimental pentru CloudCompare 2.14.beta · C++17 · Qt 6 · paralelizare cu std::thread · GPL-3.0-or-later
 
 **Denoise 3D** reduce zgomotul prin proiecție parțială pe plane locale. **Fill DTM gaps (IDW)** completează goluri mici într-o grilă de teren. Fiecare comandă creează un nor separat și păstrează Global Shift și Global Scale. Prelucrarea este o implementare independentă. Nu reproduce algoritmul unei alte persoane.
 
-**Stadiu** — Algoritmii au fost testați separat în C++ pe date sintetice. Compilarea DLL pe Windows, fluxurile GitHub Actions și încărcarea în CloudCompare rămân de confirmat. Nu sunt incluse măsurători ale clienților.
+## Noutăți în 0.3.0
+
+- **Denoise 3D** acceptă direct nori cu peste 2 milioane de puncte. IDW are în continuare o limită separată de 4 milioane de celule.
+- **CPU threads → Auto** folosește până la numărul de procesoare logice raportate sistemului, în limita blocurilor disponibile. Poți alege manual un număr mai mic. Indexarea și crearea norului final sunt secvențiale.
+- Fereastra arată faza, procentul, punctele, blocurile, firele din etapa de filtrare, timpul, memoria rezidentă a procesului CloudCompare și vârful eșantionat. Pe Windows și Linux apare și memoria disponibilă în sistem. Memoria procesului include norii deja încărcați. Vârful poate omite alocările foarte scurte.
+- **Cancel**, Esc sau închiderea ferestrei solicită oprirea. Programul așteaptă terminarea lucrului deja început și elimină rezultatul temporar. Alocările mari și calculul final al intervalului câmpului scalar pot întârzia răspunsul. La succes, consola raportează durata totală și numărul punctelor deplasate.
+- Fiecare bloc are 16 celule pe axă, cu o margine suplimentară de o celulă în toate direcțiile. Pentru raza de 6 cm, latura interioară este de 96 cm și marginea de 6 cm. Folosim doar punctele originale la calcul. Un singur bloc scrie fiecare rezultat, la indicele inițial. Cele 27 de celule de căutare includ vecinii de peste muchiile și colțurile blocurilor.
+- Procesarea folosește memoria RAM. Nu există un prag universal de puncte acceptat pe toate sistemele. Pe lângă norul inițial sunt necesare un tampon XYZ, indicii distribuiți pe blocuri cu suprapunere, apoi un nor de ieșire și un câmp de deplasare. Pe date rare sau fragmentate, numărul de blocuri poate crește mult. Limita de adresare a indicilor este de 32 de biți. Salvează proiectul înainte de o prelucrare mare.
+
+### Validare pe date sintetice
+
+Testul de suprapunere compară rezultatele pentru cinci lățimi de bloc, unul și patru fire, în Fast și Adaptive, cu o referință care verifică toate perechile de puncte. Se testează inclusiv anularea în timpul indexării și al filtrării, erorile din firele de execuție, ordinea și unicitatea scrierilor.
+
+| Puncte generate | Fire | Timp măsurat | Vârf RAM eșantionat |
+| ---: | ---: | ---: | ---: |
+| 2.100.001 | 1 | 2,36 s | 58 MiB |
+| 2.100.001 | 9 | 0,68 s | 60 MiB |
+| 50.000.000 | 9 | 16,61 s | 1.333 MiB |
+| 100.000.000 | 9 | 25,27 s | 2.663 MiB |
+
+O rulare per configurație, pe Linux, GCC -O3. Testul generează o suprafață regulată la citire și reține ieșirea XYZ compactă. Include indexarea și filtrarea. Nu include încărcarea norului real în RAM, interfața Qt, câmpul de deplasare sau randarea. Valorile sunt orientative pentru acest test. Densitatea, geometria, procesorul și memoria disponibilă influențează durata pe date reale.
+
+### Instalare pe Windows
+
+Din [GitHub Actions](https://github.com/topo-s/GeoFill/actions) alege ultima compilare reușită pentru 0.3.0. Descarcă arhiva din Artifacts și extrage GeoFill.dll. Închide CloudCompare și păstrează o copie a DLL-ului anterior în afara directorului plugins. Înlocuiește DLL-ul din directorul plugins al instalării compatibile. La redeschidere, verifică în Plugins → GeoFill → Denoise 3D că titlul conține 0.3.0. Testează întâi examples/step.xyz. Încearcă anularea pe un nor mai mare și verifică în DB Tree că sursa a rămas intactă.
 
 ![Profil sintetic comparat înainte și după filtrare](examples/profile.png)
 
@@ -12,13 +36,13 @@ Plugin experimental pentru CloudCompare 2.14.beta · C++17 · Qt 6 · OpenMP op�
 
 Deschide din examples fișierele step.xyz (original), fast.xyz și adaptive.xyz ca ASCII, coloanele X Y Z. Selectează vederea de-a lungul axei Y, cu Z vertical. Activează pe rând fiecare nor în DB Tree. Toate au aceeași poziție și 20.100 de puncte. Testul definește o treaptă de 20 cm, puncte la 1 cm și zgomot gaussian cu abaterea standard de 3 mm perpendicular pe fiecare față.
 
-| Mod | RMS 3D pe fețe | RMS 3D lângă muchii | Timp median |
+| Mod | RMS 3D pe fețe | RMS 3D lângă muchii | Timp median în 0.2.0 |
 | --- | ---: | ---: | ---: |
 | Original | 2,991 mm | 3,012 mm | — |
 | Fast | 1,001 mm | 3,012 mm | 19,1 ms |
 | Adaptive | 0,833 mm | 2,718 mm | 22,7 ms |
 
-RMS este rădăcina mediei distanțelor 3D la pătrat față de pozițiile ideale corespunzătoare. Zona muchiilor include câte trei intervale de eșantionare de fiecare parte a fiecărui colț. Timpii sunt medianele a cinci rulări locale GCC -O3, patru fire OpenMP, incluzând indexarea și filtrarea, fără import sau afișare. Datele au densitate regulată și nu simulează toate erorile de scanare. Verifică precizia pe date proprii.
+RMS este rădăcina mediei distanțelor 3D la pătrat față de pozițiile ideale corespunzătoare. Zona muchiilor include câte trei intervale de eșantionare de fiecare parte a fiecărui colț. Timpii de pe profil sunt cei din versiunea 0.2.0, medianele a cinci rulări locale GCC -O3, patru fire OpenMP, incluzând indexarea și filtrarea, fără import sau afișare. Datele au densitate regulată și nu simulează toate erorile de scanare. Verifică precizia pe date proprii.
 
 ## Cum folosești filtrul după compilare
 
@@ -37,37 +61,15 @@ Filtrul calculează prin PCA normala unui plan local 3D și respinge vecinătă�
 
 Rezultatul păstrează ordinea și numărul punctelor. Câmpul **GeoFill movement** arată deplasarea 3D în unitățile norului, fără a evalua precizia. Ascunde sursa pentru a vedea rezultatul. Culorile, normalele și câmpurile originale precum intensitatea sau clasificarea rămân în sursă. Rezultatul este un nor XYZ derivat, cu propriul câmp de deplasare. Pentru măsurători păstrează mereu originalul și verifică secțiuni transversale și puncte independente. Un profil mai subțire nu dovedește o precizie absolută mai bună.
 
-Începe cu un decupaj mic. Comanda este sincronă, cu maximum 2 milioane de puncte. Punctele cu peste 4.096 candidați în cele 27 de celule ale indexului rămân nemișcate. Redu raza dacă vecinătățile sunt prea dense. Pentru procesare pe bucăți folosește o suprapunere cel puțin egală cu raza și păstrează numai centrul fiecărei bucăți. Verifică în consolă numărul de puncte deplasate și timpul.
+Punctele cu peste 4.096 candidați în cele 27 de celule ale indexului rămân nemișcate. Redu raza dacă vecinătățile sunt prea dense. Pentru procesare pe bucăți folosește o suprapunere cel puțin egală cu raza și păstrează numai centrul fiecărei bucăți. Verifică în consolă numărul de puncte deplasate și timpul.
 
-## 1. Creează proiectul public pe GitHub
+## 1. Verifică și compilează prin GitHub Actions
 
-Ai nevoie de [Git](https://git-scm.com/download/win), [GitHub CLI](https://cli.github.com/) și un cont GitHub. Dezarhivează proiectul într-o cale scurtă, de exemplu D:\GeoFill. Deschide PowerShell în directorul care conține acest README. Înainte de publicare verifică lista fișierelor, numele și e-mailul Git folosite pentru commit. Păstrează datele clienților în afara proiectului.
-
-```powershell
-gh auth login
-git init -b main
-git add .github .gitignore CMakeLists.txt GeoFill.cpp GeoFill.h GeoFill.qrc Grid.h Denoise.h icon.svg info.json LICENSE README.md build.ps1 tests examples
-git diff --cached --name-only
-git commit -m "Initial GeoFill plugin for small DTM gaps"
-gh repo create GeoFill --public --source=. --remote=origin --push
-```
-
-Ultima comandă publică fișierele pe contul autentificat. Dacă Git solicită identitatea autorului, configurează git config user.name și git config user.email în acest director înainte de commit. Dacă ai creat deja un proiect gol pe GitHub, înlocuiește doar ultima comandă cu cele de mai jos, după ce schimbi NUME_CONT.
-
-```powershell
-git remote add origin https://github.com/NUME_CONT/GeoFill.git
-git push -u origin main
-```
-
-Poți folosi și [GitHub Desktop](https://desktop.github.com/). Creează un repository local GeoFill, copiază conținutul proiectului în el, inclusiv .github, fă primul commit și alege **Publish repository**. Debifează **Keep this code private** pentru publicare. Păstrează licența inclusă.
-
-## 2. Verifică și compilează prin GitHub Actions
-
-- **Actions → GeoFill tests** rulează la push și pull request. Verifică algoritmii Denoise 3D și IDW separat de interfața Qt.
+- Fluxul Windows compilează automat pluginul la modificările publicate pe ramura main. Testele independente se pot rula cu comenzile de la final.
 - **Actions → GeoFill Windows → Run workflow → main → Run workflow** pornește manual compilarea pluginului. Dacă reușește, găsești DLL-ul în secțiunea **Artifacts** a execuției. Pentru a vedea butonul, fluxul trebuie să existe pe ramura implicită, cu Actions activat.
-- Fluxul Windows folosește MSVC 2022 x64, Qt 6.8.3 și revizia CloudCompare indicată mai jos. Rezultatul este pentru testare. Un DLL nu include aplicația și nu are compatibilitate garantată cu alte builduri 2.14.beta. Pentru un test local reproductibil, compilează aplicația și pluginul împreună conform secțiunii 3.
+- Fluxul Windows folosește MSVC 2022 x64, Qt 6.8.3 și revizia CloudCompare indicată mai jos. Rezultatul este pentru testare. Un DLL nu include aplicația și nu are compatibilitate garantată cu alte builduri 2.14.beta. Pentru un test local reproductibil, compilează aplicația și pluginul împreună conform secțiunii 2.
 
-## 3. Compilează local pe Windows x64
+## 2. Compilează local pe Windows x64
 
 1. Instalează Git, **Visual Studio 2022** cu **Desktop development with C++**, MSVC v143 și Windows SDK, **CMake** (de exemplu 3.31) în PATH și **Qt 6.8.3 MSVC 2022 64-bit**, inclusiv Qt SVG, Qt Tools și utilitarele de instalare. Alege kitul MSVC x64.
 2. Deschide PowerShell în directorul proiectului. Verifică scriptul build.ps1. Adaptează calea la directorul care conține bin și lib din Qt.
@@ -84,7 +86,7 @@ La prima rulare ai nevoie de internet și spațiu liber pentru surse, submodule 
 
 Editează sursele din rădăcina GeoFill. Scriptul rescrie copia de lucru din work/cc/plugins/private/GeoFill la fiecare rulare. Închide aplicația de test înainte de recompilare. Dacă se întrerupe descărcarea inițială, redenumește directorul work și reia. Pentru a compila doar DLL-ul poți adăuga opțiunea -PluginOnly. Dacă pluginul nu apare, verifică **Help → About plugins** și consola la pornire. Testează întâi aplicația din work/install. Compilarea minimală nu activează toate modulele opționale de import precum LAS/LAZ.
 
-## 4. Test suplimentar pentru completarea golurilor IDW
+## 3. Test suplimentar pentru completarea golurilor IDW
 
 1. Deschide examples/test.xyz ca fișier ASCII cu coloanele X, Y, Z. Cele 24 de puncte formează o grilă 5 × 5 cu centrul lipsă.
 2. Selectează doar norul, apoi **Plugins → GeoFill → Fill DTM gaps (IDW)**.
@@ -115,8 +117,12 @@ Denoise.h conține filtrul 3D. Grid.h conține interpolarea IDW. GeoFill.cpp și
 ```bash
 g++ -std=c++17 -Wall -Wextra -Werror -pedantic -O2 tests/grid.cpp -o /tmp/geofill-test
 /tmp/geofill-test
-g++ -std=c++17 -Wall -Wextra -Werror -pedantic -O3 -fopenmp tests/edges.cpp -o /tmp/geofill-edges
-OMP_NUM_THREADS=4 /tmp/geofill-edges
+g++ -std=c++17 -Wall -Wextra -Werror -pedantic -O3 -pthread tests/edges.cpp -o /tmp/geofill-edges
+/tmp/geofill-edges
+g++ -std=c++17 -Wall -Wextra -Werror -pedantic -O3 -pthread tests/blocks.cpp -o /tmp/geofill-blocks
+/tmp/geofill-blocks
+/tmp/geofill-blocks 2100001 1
+/tmp/geofill-blocks 2100001
 ```
 
 Pentru contribuții, deschide un issue cu versiunea, parametrii și un exemplu sintetic. Trimite modificările prin pull request cu un test pentru fiecare caz nou. Pentru o primă versiune publică binară verifică încărcarea, testul XYZ și exportul cu Global Shift. Atașează la Release sursele corespunzătoare, instrucțiunile, licența și versiunile exacte de compilare.

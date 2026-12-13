@@ -2,7 +2,7 @@
   "type": "Standard",
   "name": "GeoFill",
   "icon": ":/CC/plugin/GeoFill/icon.svg",
-  "description": "3D point cloud denoising with edge protection and separate IDW filling of enclosed DTM gaps.",
+  "description": "GeoFill 0.3.0 - Parallel 3D denoising with overlapping blocks, progress, cancellation, RAM and timing. IDW for DTM gaps.",
   "authors": [
     {
       "name": "Adrian Mihai Stremțan"

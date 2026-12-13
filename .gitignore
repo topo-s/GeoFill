@@ -1,0 +1,13 @@
+/work/
+/build/
+.vs/
+*.user
+*.dll
+*.pdb
+*.exe
+*.obj
+*.las
+*.laz
+*.e57
+*.bin
+.env

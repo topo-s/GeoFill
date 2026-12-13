@@ -28,7 +28,7 @@ if ($LASTEXITCODE -ne 0 -or $head -ne $revision) { throw 'Unexpected revision. R
 Invoke-GeoFillTool git @('-C',$cc,'submodule','update','--init','--recursive','--jobs','4')
 $dst = Join-Path $cc 'plugins\private\GeoFill'
 New-Item -ItemType Directory -Force -Path $dst | Out-Null
-foreach ($item in @('GeoFill.cpp','GeoFill.h','Grid.h','Denoise.h','GeoFill.qrc','CMakeLists.txt','info.json','icon.svg')) {
+foreach ($item in @('GeoFill.cpp','GeoFill.h','Grid.h','Denoise.h','Survey.h','Inspect.h','GeoFill.qrc','CMakeLists.txt','info.json','icon.svg')) {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot $item) -Destination $dst -Force
 }
 Invoke-GeoFillTool cmake @('-S',$cc,'-B',$build,'-G','Visual Studio 17 2022','-A','x64',"-DCMAKE_PREFIX_PATH=$qt","-DCMAKE_INSTALL_PREFIX=$install",'-DCMAKE_POLICY_VERSION_MINIMUM=3.5','-DPLUGIN_STANDARD_GEOFILL=ON','-DPLUGIN_IO_QCORE=ON','-DOPTION_BUILD_CCVIEWER=OFF')

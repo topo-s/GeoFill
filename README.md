@@ -1,10 +1,46 @@
-# GeoFill 0.3.0
+# GeoFill 0.4.0
 
-Plugin experimental pentru CloudCompare 2.14.beta · C++17 · Qt 6 · paralelizare cu std::thread · GPL-3.0-or-later
+Plugin pentru CloudCompare 2.14.beta · Windows x64 · C++17 · Qt 6 · GPL-3.0-or-later
 
-**Denoise 3D** reduce zgomotul prin proiecție parțială pe plane locale. **Fill DTM gaps (IDW)** completează goluri mici într-o grilă de teren. Fiecare comandă creează un nor separat și păstrează Global Shift și Global Scale. Prelucrarea este o implementare independentă. Nu reproduce algoritmul unei alte persoane.
+Autor **Adrian Mihai Stremțan**. [Descărcări](https://github.com/topo-s/GeoFill/releases) · [Cod sursă](https://github.com/topo-s/GeoFill)
 
-## Noutăți în 0.3.0
+## Primul test pe o clădire
+
+1. Deschide **examples/walls.xyz** ca ASCII cu X, Y, Z în metri. Pe un proiect real, selectează un decupaj cu pereți sau o secțiune orizontală la o singură cotă. Pentru regenerarea contururilor pornește din datele originale.
+2. Selectează norul în DB Tree și alege **Plugins → GeoFill → Walls, lines and corners**. Lasă valorile implicite pentru exemplu. Verifică dacă vezi patru segmente și un colț. Deschiderile trebuie să rămână libere.
+3. Cu rotița mouse-ului mărești simultan cele două vederi. Trage imaginea cu butonul stâng. În XY poți ascunde liniile verzi și colțurile portocalii ca să vezi doar punctele.
+4. **Save RMS CSV** salvează indicatorii pe perete și coordonatele globale ale capetelor. **Save DXF** scrie LINE pe GF_WALLS și POINT pe GF_CORNERS în coordonate globale. Se aplică Global Shift și Global Scale, fără inversarea axelor sau transformare de sistem. Desenul R12 este în unitățile sursei. Toate entitățile sunt la mediana Z a eșantionului, o cotă de reprezentare.
+5. **Add to DB Tree** adaugă un grup cu polilinii, colțuri estimate și norul XYZ ajustat. **Cancel** lasă baza de date neschimbată. Fișierele exportate anterior rămân salvate.
+
+## Setări pentru pereți
+
+| Parametru | Valoare implicită | Semnificație |
+| --- | ---: | --- |
+| Plane tolerance | 0,015 | Distanța perpendiculară admisă pentru asocierea la un perete |
+| Min segment length | 0,50 | Lungimea minimă la detecție |
+| Split at gaps larger than | 0,20 | Separă întreruperile din punctele de sprijin |
+| Max corner extension | 0,08 | Ajustarea maximă a unui capăt pentru intersecții. 0 dezactivează colțurile |
+| Min support in sample | 35 | Puncte necesare în eșantionul de detecție |
+| Max segments | 16 | Numărul maxim de segmente căutate |
+| Projection strength | 0,75 | Fracția din corecția XY. Setează 0 pentru extragere fără mutarea punctelor |
+| Max XY movement | 0,010 | Corecțiile peste acest prag se resping integral |
+
+Detecția RANSAC în XY folosește până la 40.000 de puncte eșantionate reproductibil, urmată de ajustare ortogonală pe segmente conectate. Modelul presupune pereți verticali, cu Z vertical. Cortinele de vegetație, pardoselile, mobilierul și pereții înclinați pot genera interpretări greșite. Un decupaj local reduce aceste riscuri. Nu folosi planul unui întreg cartier pentru o singură fațadă.
+
+Colțurile sunt intersecții ale planelor verticale în proiecție XY. Cer un unghi de cel puțin 30° între direcțiile neorientate și intervale de înălțime compatibile. Fiecare capăt participă cel mult o dată și poate fi prelungit sau retras cu cel mult 25% din segment și în limita setată. Punctele din zona comună a două plane rămân pe loc cu protecția activă. Proiecția verifică toate punctele selectate. Z rămâne fix. Limita deplasării punctelor și extinderea segmentelor sunt independente. Nu se impun unghiuri de 90°.
+
+## Filtrare 3D și control
+
+- **Denoise 3D → Edge preservation** verifică orientarea normalelor la raza nominală și la 60% din aceasta. Cu suficienți vecini, o diferență peste 15° sau un plan interior instabil blochează corecția. Modul adaptiv permite o estimare mai locală numai dacă direcțiile rămân compatibile. Debifează protecția pentru comportamentul 0.3.0.
+- **Before / After and RMS report** deschide comparația după filtrare. Norul filtrat există deja în DB Tree. Poți selecta și două entități de tip nor, apoi **Plugins → GeoFill → Before / After**. Verifică numele celor două surse. Vederile XY, XZ și YZ folosesc coordonate globale, aceeași scară și același punct de afișare. Previzualizarea afișează maximum 250.000 de puncte per vedere. Pentru detalii fine decupează zona înainte de prelucrare.
+- RMS înainte și după se calculează pe aceleași puncte față de aceleași plane estimate din sursă. La Denoise 3D planele sunt locale. La Walls sunt verticale și limitate la segmentele detectate. Punctele fără model valid nu intră în RMS de ajustare. Verifică numărul de puncte asociate. RMS al deplasării descrie cât au fost mutate punctele. O reducere a reziduurilor nu validează precizia absolută. Controlează colțurile din teren înainte de utilizare cadastrală.
+
+## Instalare Windows
+
+Închide CloudCompare. Păstrează DLL-ul anterior în afara directorului plugins și copiază noul GeoFill.dll acolo. Redeschide aplicația și verifică titlul GeoFill 0.4.0 în Denoise 3D. Compilarea vizează Qt 6.8.3, MSVC 2022 x64 și revizia CloudCompare menționată mai jos. Verifică întâi un nor de probă.
+
+
+## Procesarea pe blocuri introdusă în 0.3.0
 
 - **Denoise 3D** acceptă direct nori cu peste 2 milioane de puncte. IDW are în continuare o limită separată de 4 milioane de celule.
 - **CPU threads → Auto** folosește până la numărul de procesoare logice raportate sistemului, în limita blocurilor disponibile. Poți alege manual un număr mai mic. Indexarea și crearea norului final sunt secvențiale.
@@ -13,7 +49,7 @@ Plugin experimental pentru CloudCompare 2.14.beta · C++17 · Qt 6 · paraleliza
 - Fiecare bloc are 16 celule pe axă, cu o margine suplimentară de o celulă în toate direcțiile. Pentru raza de 6 cm, latura interioară este de 96 cm și marginea de 6 cm. Folosim doar punctele originale la calcul. Un singur bloc scrie fiecare rezultat, la indicele inițial. Cele 27 de celule de căutare includ vecinii de peste muchiile și colțurile blocurilor.
 - Procesarea folosește memoria RAM. Nu există un prag universal de puncte acceptat pe toate sistemele. Pe lângă norul inițial sunt necesare un tampon XYZ, indicii distribuiți pe blocuri cu suprapunere, apoi un nor de ieșire și un câmp de deplasare. Pe date rare sau fragmentate, numărul de blocuri poate crește mult. Limita de adresare a indicilor este de 32 de biți. Salvează proiectul înainte de o prelucrare mare.
 
-### Validare pe date sintetice
+### Testele de performanță ale versiunii 0.3.0
 
 Testul de suprapunere compară rezultatele pentru cinci lățimi de bloc, unul și patru fire, în Fast și Adaptive, cu o referință care verifică toate perechile de puncte. Se testează inclusiv anularea în timpul indexării și al filtrării, erorile din firele de execuție, ordinea și unicitatea scrierilor.
 
@@ -25,10 +61,6 @@ Testul de suprapunere compară rezultatele pentru cinci lățimi de bloc, unul �
 | 100.000.000 | 9 | 25,27 s | 2.663 MiB |
 
 O rulare per configurație, pe Linux, GCC -O3. Testul generează o suprafață regulată la citire și reține ieșirea XYZ compactă. Include indexarea și filtrarea. Nu include încărcarea norului real în RAM, interfața Qt, câmpul de deplasare sau randarea. Valorile sunt orientative pentru acest test. Densitatea, geometria, procesorul și memoria disponibilă influențează durata pe date reale.
-
-### Instalare pe Windows
-
-Din [GitHub Actions](https://github.com/topo-s/GeoFill/actions) alege ultima compilare reușită pentru 0.3.0. Descarcă arhiva din Artifacts și extrage GeoFill.dll. Închide CloudCompare și păstrează o copie a DLL-ului anterior în afara directorului plugins. Înlocuiește DLL-ul din directorul plugins al instalării compatibile. La redeschidere, verifică în Plugins → GeoFill → Denoise 3D că titlul conține 0.3.0. Testează întâi examples/step.xyz. Încearcă anularea pe un nor mai mare și verifică în DB Tree că sursa a rămas intactă.
 
 ![Profil sintetic comparat înainte și după filtrare](examples/profile.png)
 
@@ -112,7 +144,7 @@ Editează sursele din rădăcina GeoFill. Scriptul rescrie copia de lucru din wo
 
 ## Dezvoltare și contribuții
 
-Denoise.h conține filtrul 3D. Grid.h conține interpolarea IDW. GeoFill.cpp și GeoFill.h gestionează interfața. CMakeLists.txt, GeoFill.qrc și info.json înregistrează pluginul. Pentru test local cu GCC rulează din rădăcina proiectului pe Linux sau WSL.
+Survey.h conține detecția și exportul. Inspect.h conține previzualizarea. Denoise.h conține filtrul 3D. Grid.h conține interpolarea IDW. GeoFill.cpp și GeoFill.h gestionează interfața. CMakeLists.txt, GeoFill.qrc și info.json înregistrează pluginul. Pentru test local cu GCC rulează din rădăcina proiectului pe Linux sau WSL.
 
 ```bash
 g++ -std=c++17 -Wall -Wextra -Werror -pedantic -O2 tests/grid.cpp -o /tmp/geofill-test
@@ -123,9 +155,11 @@ g++ -std=c++17 -Wall -Wextra -Werror -pedantic -O3 -pthread tests/blocks.cpp -o 
 /tmp/geofill-blocks
 /tmp/geofill-blocks 2100001 1
 /tmp/geofill-blocks 2100001
+g++ -std=c++17 -Wall -Wextra -Werror -pedantic -O3 -pthread tests/survey.cpp -o /tmp/geofill-survey
+/tmp/geofill-survey
 ```
 
-Pentru contribuții, deschide un issue cu versiunea, parametrii și un exemplu sintetic. Trimite modificările prin pull request cu un test pentru fiecare caz nou. Pentru o primă versiune publică binară verifică încărcarea, testul XYZ și exportul cu Global Shift. Atașează la Release sursele corespunzătoare, instrucțiunile, licența și versiunile exacte de compilare.
+Pentru contribuții, deschide un issue cu versiunea, parametrii și un exemplu sintetic. Trimite modificările prin pull request cu un test pentru fiecare caz nou. Pentru o versiune publică binară verifică încărcarea, testul XYZ și exportul cu Global Shift. Atașează la Release sursele corespunzătoare, instrucțiunile, licența și versiunile exacte de compilare.
 
 **Licență** — GNU GPL v3 sau orice versiune ulterioară. Vezi LICENSE. Proiect independent de echipa CloudCompare.
 

@@ -6,6 +6,7 @@
 #include <exception>
 #include <mutex>
 #include <thread>
+#include <type_traits>
 #include <memory>
 #include <unordered_map>
 
@@ -22,6 +23,7 @@ struct Filter {
     double flatness=0.08;  // smallest eigenvalue / middle eigenvalue
     int minNeighbors=12;  // excludes the query point
     bool adaptive=true;
+    bool protect=false;
 };
 namespace detail {
 struct Key {
@@ -46,7 +48,7 @@ struct Moments {
         yy+=p.y*p.y; yz+=p.y*p.z; zz+=p.z*p.z;
     }
     // Coordinates are relative to the query, normalized by the search radius.
-    bool plane(const Filter& s, Point& correction) const {
+    bool plane(const Filter& s, Point& correction,Point* direction=nullptr) const {
         if(count<s.minNeighbors) return false;
         Point m=sum*(1.0/count);
         double a[3][3]={{xx/count-m.x*m.x,xy/count-m.x*m.y,xz/count-m.x*m.z},
@@ -80,6 +82,7 @@ struct Moments {
         if(a[j][j]<1e-10 || a[j][j]<0.12*a[k][k] || a[i][i]>s.flatness*a[j][j])
             return false;
         Point normal{v[0][i],v[1][i],v[2][i]};
+        if(direction) *direction=normal;
         correction=normal*(dot(m,normal)*s.radius*s.strength);
         return true;
     }
@@ -91,6 +94,8 @@ struct Moments {
 struct Progress {
     std::atomic<bool> cancel{false};
     std::atomic<std::size_t> indexed{0}, processed{0}, blocks{0}, finished{0}, dense{0};
+    std::size_t guarded=0, measured=0;
+    double beforeSquared=0, afterSquared=0; // read after joining workers
     std::atomic<unsigned> workers{0};
 };
 inline unsigned availableThreads() {
@@ -168,6 +173,8 @@ bool filterBlocks(std::size_t n,Read read,Write write,const Filter& s,
     std::exception_ptr failure;
     auto work=[&]() {
       try {
+        std::size_t guarded=0, measured=0;
+        double before=0, after=0;
         const int stride=width+2, layer=stride*stride;
         std::vector<CellList> cells(stride*layer);
         std::vector<int> touched;
@@ -208,7 +215,9 @@ bool filterBlocks(std::size_t n,Read read,Write write,const Filter& s,
                             visits+=cell.ids.size();
                             if(!cell.ids.empty()) lists[used++]=&cell;
                         }
-                Point result=p;
+                Point result=p,normal{};
+                bool measuredHere=false;
+                double signedDistance=0;
                 if(visits>4096) ++dense;
                 else if(visits>static_cast<std::size_t>(s.minNeighbors)) {
                     Moments full,inner;
@@ -221,14 +230,49 @@ bool filterBlocks(std::size_t n,Read read,Write write,const Filter& s,
                             const double r2=dot(d,d);
                             if(r2>1) continue;
                             full.add(d);
-                            if(s.adaptive && r2<=0.36) inner.add(d);
+                            if((s.adaptive || s.protect) && r2<=0.36) inner.add(d);
                         }
                     }
-                    Point delta{};
-                    if((full.plane(s,delta) || (s.adaptive && inner.plane(s,delta))) &&
-                       dot(delta,delta)<=s.maxMove*s.maxMove) result=p+delta;
+                    Point delta{},smallDelta{},smallNormal{};
+                    const bool outer=full.plane(s,delta,&normal);
+                    bool accepted=outer;
+                    if(s.protect) {
+                        // Require consistency across scales when both scales have
+                        // support. A mixed neighbourhood is kept unchanged.
+                        const bool smallValid=inner.plane(s,smallDelta,&smallNormal);
+                        if(outer && inner.count>=s.minNeighbors &&
+                           (!smallValid || std::abs(dot(normal,smallNormal))<0.9659258262890683)) {
+                            accepted=false;
+                        }
+                        if(!outer && smallValid && s.adaptive) {
+                            // Only retry where the outer fit is marginally noisy
+                            // and agrees with the small plane to within 15 degrees.
+                            Filter relaxed=s;
+                            relaxed.flatness=std::min(.15,s.flatness*1.5);
+                            Point trial{},axis{};
+                            if(full.plane(relaxed,trial,&axis) &&
+                               std::abs(dot(axis,smallNormal))>=0.9659258262890683) {
+                                accepted=true;delta=smallDelta;normal=smallNormal;
+                            }
+                        }
+                        if(!accepted && (outer || smallValid)) ++guarded;
+                    } else if(!outer && s.adaptive) {
+                        accepted=inner.plane(s,delta,&normal);
+                    }
+                    if(accepted) {
+                        measuredHere=true;
+                        signedDistance=dot(delta,normal)/s.strength;
+                        if(dot(delta,delta)<=s.maxMove*s.maxMove) result=p+delta;
+                    }
                 }
-                write(i,result);
+                // GUI callback returns the coordinates actually stored after
+                // rounding. Existing void callbacks retain double precision.
+                if constexpr(std::is_void_v<decltype(write(i,result))>) write(i,result);
+                else result=write(i,result);
+                if(measuredHere) {
+                    const double residual=signedDistance-dot(result-p,normal);
+                    before+=signedDistance*signedDistance;after+=residual*residual;++measured;
+                }
                 if(++count==512) {pg.processed.fetch_add(count); count=0;}
             }
             pg.processed.fetch_add(count);
@@ -236,6 +280,9 @@ bool filterBlocks(std::size_t n,Read read,Write write,const Filter& s,
             std::vector<Id>().swap(block.ids);
             pg.finished.fetch_add(1);
         }
+        std::lock_guard<std::mutex> collect(errLock);
+        pg.guarded+=guarded; pg.measured+=measured;
+        pg.beforeSquared+=before; pg.afterSquared+=after;
       } catch(...) {
         std::lock_guard<std::mutex> lock(errLock);
         if(!failure) failure=std::current_exception();

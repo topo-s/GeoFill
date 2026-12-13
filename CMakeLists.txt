@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 option(PLUGIN_STANDARD_GEOFILL "Enable GeoFill" OFF)
 if(PLUGIN_STANDARD_GEOFILL)
-    project(GeoFill VERSION 0.3.0)
+    project(GeoFill VERSION 0.4.0)
     AddPlugin(NAME GeoFill)
-    target_sources(GeoFill PRIVATE GeoFill.h GeoFill.cpp Grid.h Denoise.h)
+    target_sources(GeoFill PRIVATE GeoFill.h GeoFill.cpp Grid.h Denoise.h Survey.h Inspect.h)
     target_compile_features(GeoFill PRIVATE cxx_std_17)
     target_compile_definitions(GeoFill PRIVATE NOMINMAX)
     find_package(Threads REQUIRED)

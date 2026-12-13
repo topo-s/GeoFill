@@ -5,6 +5,8 @@
 #include <QElapsedTimer>
 #include <ccMainAppInterface.h>
 #include <ccPointCloud.h>
+#include <ccPolyline.h>
+#include "Inspect.h"
 #include <QAction>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -79,7 +81,7 @@ public:
     quint64 peak=0;
     FilterProgress(QWidget* parent,geofill::Progress& progress)
         :QDialog(parent),state(progress) {
-        setWindowTitle("GeoFill 0.3.0 | Denoise 3D");
+        setWindowTitle("GeoFill 0.4.0 | Denoise 3D");
         setWindowModality(Qt::ApplicationModal);
         auto* layout=new QVBoxLayout(this);
         stats=new QLabel(this);
@@ -126,6 +128,12 @@ ccPointCloud* selected(const ccHObject::Container& items) {
 GeoFill::GeoFill() : ccStdPluginInterface(":/CC/plugin/GeoFill/info.json") {}
 QList<QAction*> GeoFill::getActions() {
     if (!action) {
+        walls=new QAction(getIcon(),"Walls, lines and corners",this);
+        compare=new QAction(getIcon(),"Before / After",this);
+        walls->setToolTip("Fit vertical walls on a building or horizontal slice. Preview lines, corners and RMS.");
+        compare->setToolTip("Select two clouds to inspect them at the same scale.");
+        connect(walls,&QAction::triggered,this,&GeoFill::fitWalls);
+        connect(compare,&QAction::triggered,this,&GeoFill::compareClouds);
         clean = new QAction(getIcon(),"Denoise 3D",this);
         clean->setToolTip("Reduce noise on local surfaces while guarding edges");
         connect(clean,&QAction::triggered,this,&GeoFill::filterCloud);
@@ -135,9 +143,13 @@ QList<QAction*> GeoFill::getActions() {
         action->setEnabled(m_app && selected(m_app->getSelectedEntities()));
         connect(action,&QAction::triggered,this,&GeoFill::run);
     }
-    return {clean,action};
+    if(m_app) onNewSelection(m_app->getSelectedEntities());
+    return {clean,walls,compare,action};
 }
 void GeoFill::onNewSelection(const ccHObject::Container& items) {
+    if(walls) walls->setEnabled(selected(items)!=nullptr);
+    if(compare) compare->setEnabled(items.size()==2 && items[0]->isA(CC_TYPES::POINT_CLOUD) &&
+                                   items[1]->isA(CC_TYPES::POINT_CLOUD));
     if (clean) clean->setEnabled(selected(items)!=nullptr);
     if (action) action->setEnabled(selected(items)!=nullptr);
 }
@@ -195,7 +207,7 @@ void GeoFill::run() {
 void GeoFill::filterCloud() {
     if (!m_app || !selected(m_app->getSelectedEntities())) return;
     QDialog dlg(m_app->getMainWindow());
-    dlg.setWindowTitle("GeoFill 0.3.0 | Denoise 3D");
+    dlg.setWindowTitle("GeoFill 0.4.0 | Denoise 3D");
     QFormLayout form(&dlg);
     QDoubleSpinBox radius,limit,gain,flatness;
     QSpinBox neighbors,cpu;
@@ -204,6 +216,10 @@ void GeoFill::filterCloud() {
     cpu.setValue(0);
     QCheckBox adaptive("Retry on a smaller radius near edges");
     adaptive.setChecked(true);
+    QCheckBox guard("Edge preservation | compare normals at two radii");
+    guard.setChecked(true);
+    QCheckBox preview("Before / After and RMS report");
+    preview.setChecked(true);
     radius.setDecimals(4); radius.setRange(0.0001,10000); radius.setValue(0.06); radius.setSingleStep(0.01);
     limit.setDecimals(4); limit.setRange(0.0001,10000); limit.setValue(0.01); limit.setSingleStep(0.001);
     gain.setRange(0.01,1); gain.setValue(0.75); gain.setSingleStep(0.05);
@@ -217,6 +233,8 @@ void GeoFill::filterCloud() {
     form.addRow("Min neighbours",&neighbors);
     form.addRow("CPU threads",&cpu);
     form.addRow(&adaptive);
+    form.addRow(&guard);
+    form.addRow(&preview);
     QDialogButtonBox buttons(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);
     form.addRow(&buttons);
     connect(&buttons,&QDialogButtonBox::accepted,&dlg,&QDialog::accept);
@@ -229,7 +247,7 @@ void GeoFill::filterCloud() {
         if(!n) throw std::invalid_argument("Empty cloud.");
         const double scale=cloud->getGlobalScale();
         const geofill::Filter cfg{radius.value()*scale,limit.value()*scale,gain.value(),
-                                  flatness.value(),neighbors.value(),adaptive.isChecked()};
+                                  flatness.value(),neighbors.value(),adaptive.isChecked(),guard.isChecked()};
         if(cfg.maxMove>cfg.radius) throw std::invalid_argument("Max movement must not exceed the 3D radius.");
         geofill::Progress pg;
         FilterProgress progress(m_app->getMainWindow(),pg);
@@ -258,6 +276,7 @@ void GeoFill::filterCloud() {
                             static_cast<PointCoordinateType>(p.z));
                 const auto delta=geofill::Point{q.x,q.y,q.z}-read(i);
                 xyz[i]=geofill::dot(delta,delta)<=cfg.maxMove*cfg.maxMove ? q : *input->getPoint(i);
+                return geofill::Point{xyz[i].x,xyz[i].y,xyz[i].z};
             },cfg,pg,threadLimit);
         });
         // Only this GUI thread handles widgets and the database. The modal
@@ -288,6 +307,7 @@ void GeoFill::filterCloud() {
         auto sf=out->getCCScalarField(sfIndex);
         if(!sf) throw std::bad_alloc();
         unsigned moved=0;
+        double sumMoves=0,peakMove=0;
         for(unsigned i=0;i<n;++i) {
             if(i%32768==0) {
                 progress.updateStatus("Measuring movement",0.91+0.08*i/n,i,n);
@@ -298,6 +318,7 @@ void GeoFill::filterCloud() {
             const double move=std::sqrt(geofill::dot(d,d))/scale;
             sf->setValue(i,static_cast<ScalarType>(move));
             if(move>0) ++moved;
+            sumMoves+=move*move; peakMove=std::max(peakMove,move);
         }
         progress.updateStatus("Finalizing",0.99,n,n,true);
         if(cancelled()) return;
@@ -308,18 +329,222 @@ void GeoFill::filterCloud() {
         progress.updateStatus("Ready",1,n,n,true);
         if(cancelled()) return;
         progress.hide();
+        const double pre=pg.measured ? std::sqrt(pg.beforeSquared/pg.measured)/scale : 0;
+        const double post=pg.measured ? std::sqrt(pg.afterSquared/pg.measured)/scale : 0;
+        const auto report=QString("[GeoFill] Local plane RMS (cloud units): %1 | support %2 / %3 | edge guarded %4 | RMS movement %5 | max %6")
+            .arg(pg.measured ? QString("%1 -> %2").arg(pre,0,'g',6).arg(post,0,'g',6) : QStringLiteral("n/a"))
+            .arg(qulonglong(pg.measured)).arg(n).arg(qulonglong(pg.guarded))
+            .arg(std::sqrt(sumMoves/n),0,'g',6).arg(peakMove,0,'g',6);
+        std::ostringstream csv;
+        csv.imbue(std::locale::classic());
+        csv<<std::setprecision(12)<<"points,local_plane_support,rms_before,rms_after,moved,rms_move,max_move,guarded,dense_skipped,radius,strength,limit,units\n"
+           <<n<<','<<pg.measured<<',';
+        if(pg.measured) csv<<pre<<','<<post;
+        else csv<<',';
+        csv<<','<<moved<<','<<std::sqrt(sumMoves/n)<<','<<peakMove<<','<<pg.guarded<<','<<pg.dense.load()<<','
+           <<radius.value()<<','<<gain.value()<<','<<limit.value()<<",cloud_units\n";
+        m_app->dispToConsole(report);
+        auto* filtered=out.get();
         m_app->addToDB(out.release());
-        m_app->dispToConsole(QString("[GeoFill 0.3.0] Moved %1 / %2. Blocks %3. Threads %4. "
+        m_app->dispToConsole(QString("[GeoFill 0.4.0] Moved %1 / %2. Blocks %3. Threads %4. "
             "Elapsed %5 s. Sampled peak CloudCompare RAM %6. Dense skipped %7.")
             .arg(moved).arg(n).arg(qulonglong(pg.finished.load())).arg(pg.workers.load())
             .arg(progress.elapsed()/1000.0,0,'f',2).arg(formatMemory(progress.peak))
             .arg(qulonglong(pg.dense.load())));
         m_app->dispToConsole(QString("[GeoFill] Radius %1, limit %2, strength %3, ratio %4, min neighbours %5.")
             .arg(radius.value()).arg(limit.value()).arg(gain.value()).arg(flatness.value()).arg(neighbors.value()));
+        if(preview.isChecked()) geofill::ui::inspect(m_app->getMainWindow(),*cloud,*filtered,
+            report+"\nResiduals to fixed local planes, not absolute accuracy. The output is already in DB Tree.",csv.str());
     } catch (const std::bad_alloc&) {
         m_app->dispToConsole("[GeoFill] Not enough memory. Close unused clouds or crop the input. No partial result added.",
             ccMainAppInterface::ERR_CONSOLE_MESSAGE);
     } catch (const std::exception& e) {
+        m_app->dispToConsole(QString("[GeoFill] %1").arg(QString::fromUtf8(e.what())),ccMainAppInterface::ERR_CONSOLE_MESSAGE);
+    }
+}
+
+void GeoFill::compareClouds() {
+    if(!m_app)return;
+    const auto& items=m_app->getSelectedEntities();
+    if(items.size()!=2 || !items[0]->isA(CC_TYPES::POINT_CLOUD) ||
+       !items[1]->isA(CC_TYPES::POINT_CLOUD))return;
+    auto* a=static_cast<ccPointCloud*>(items[0]);
+    auto* b=static_cast<ccPointCloud*>(items[1]);
+    if(a->getName().contains(" | GeoFill") && !b->getName().contains(" | GeoFill"))std::swap(a,b);
+    try {
+        geofill::ui::inspect(m_app->getMainWindow(),*a,*b,
+            "Shared global coordinates and scale. Compare registered clouds. No alignment is applied.");
+    } catch(const std::exception& e) {
+        m_app->dispToConsole(QString::fromUtf8(e.what()),ccMainAppInterface::ERR_CONSOLE_MESSAGE);
+    }
+}
+
+namespace {
+CCVector3 asVector(geofill::Point p) {
+    return CCVector3(static_cast<PointCoordinateType>(p.x),static_cast<PointCoordinateType>(p.y),
+                     static_cast<PointCoordinateType>(p.z));
+}
+template<class T>
+void attach(ccHObject& parent,std::unique_ptr<T> child) {
+    if(!parent.addChild(child.get()))throw std::bad_alloc();
+    child.release();
+}
+void addFeatures(ccHObject& group,const ccPointCloud& input,const geofill::survey::Plan& plan) {
+    unsigned id=0;
+    for(const auto& wall:plan.walls) {
+        auto vertices=std::make_unique<ccPointCloud>("Vertices");
+        vertices->copyGlobalShiftAndScale(input);
+        if(!vertices->reserve(2))throw std::bad_alloc();
+        vertices->addPoint(asVector(wall.at(wall.start,plan.level)));
+        vertices->addPoint(asVector(wall.at(wall.end,plan.level)));
+        vertices->setEnabled(false);
+        auto poly=std::make_unique<ccPolyline>(vertices.get());
+        attach(*poly,std::move(vertices));
+        if(!poly->reserve(2) || !poly->addPointIndex(0,2))throw std::bad_alloc();
+        poly->setName(QString("Wall %1").arg(++id));
+        poly->set2DMode(false);poly->setClosed(false);
+        poly->setColor(ccColor::cyanRGB);poly->showColors(true);poly->setWidth(2);
+        attach(group,std::move(poly));
+    }
+    if(!plan.corners.empty()) {
+        auto corners=std::make_unique<ccPointCloud>("GeoFill | Estimated corners");
+        corners->copyGlobalShiftAndScale(input);
+        if(!corners->reserve(static_cast<unsigned>(plan.corners.size())))throw std::bad_alloc();
+        for(const auto& c:plan.corners)corners->addPoint(asVector(c.p));
+        if(corners->setColor(255,160,20))corners->showColors(true);
+        corners->setPointSize(6);
+        attach(group,std::move(corners));
+    }
+}
+}
+void GeoFill::fitWalls() {
+    using namespace geofill;
+    using namespace geofill::survey;
+    if(!m_app || !selected(m_app->getSelectedEntities()))return;
+    QDialog dlg(m_app->getMainWindow());
+    dlg.setWindowTitle("GeoFill 0.4.0 | Walls, lines and corners");
+    QFormLayout form(&dlg);
+    form.addRow(new QLabel("Use a wall crop or horizontal slice. Z must be vertical.\n"
+                           "Distances use cloud units. Default settings assume metres."));
+    QDoubleSpinBox tolerance,length,gap,snap,gain,move;
+    for(auto* field:{&tolerance,&length,&gap,&snap,&move}) {
+        field->setDecimals(4);field->setRange(.0001,100000);field->setSingleStep(.005);
+    }
+    tolerance.setValue(.015); length.setValue(.5); gap.setValue(.20);
+    snap.setMinimum(0);snap.setValue(.08);move.setMinimum(0);move.setValue(.010);
+    gain.setRange(0,1);gain.setValue(.75);gain.setSingleStep(.05);
+    QSpinBox support,maximum;
+    support.setRange(5,40000);support.setValue(35);
+    maximum.setRange(1,100);maximum.setValue(16);
+    QCheckBox protect("Keep points shared by two planes unchanged");
+    protect.setChecked(true);
+    form.addRow("Plane tolerance",&tolerance);
+    form.addRow("Min segment length",&length);
+    form.addRow("Split at gaps larger than",&gap);
+    form.addRow("Max corner extension (0 = off)",&snap);
+    form.addRow("Min support in sample",&support);
+    form.addRow("Max segments",&maximum);
+    form.addRow("Projection strength (0 = lines only)",&gain);
+    form.addRow("Max XY movement",&move);
+    form.addRow(&protect);
+    form.addRow(new QLabel("Preview first. DXF in global coordinates at the median sample Z."));
+    QDialogButtonBox buttons(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);
+    form.addRow(&buttons);
+    connect(&buttons,&QDialogButtonBox::accepted,&dlg,&QDialog::accept);
+    connect(&buttons,&QDialogButtonBox::rejected,&dlg,&QDialog::reject);
+    if(dlg.exec()!=QDialog::Accepted)return;
+    auto* cloud=selected(m_app->getSelectedEntities());
+    if(!cloud)return;
+    try {
+        const auto n=cloud->size();
+        const double scale=cloud->getGlobalScale();
+        const Options opt{tolerance.value()*scale,length.value()*scale,gap.value()*scale,
+                          snap.value()*scale,move.value()*scale,gain.value(),support.value(),
+                          maximum.value(),protect.isChecked()};
+        const auto read=[cloud](std::size_t i){
+            const auto* p=cloud->getPoint(static_cast<unsigned>(i));
+            return Point{p->x,p->y,p->z};
+        };
+        Progress state;
+        FilterProgress progress(m_app->getMainWindow(),state);
+        state.workers=1;
+        progress.show();
+        progress.updateStatus("Finding walls",0,0,n,true);
+        const auto plan=detect(n,read,opt,[&](double f){
+            progress.updateStatus(f<.12?"Sampling":"Fitting vertical planes",.50*f,
+                                  static_cast<std::size_t>(std::min(f/.12,1.)*n),n);
+            return !state.cancel.load();
+        });
+        if(state.cancel.load())return;
+        if(plan.walls.empty()) {
+            progress.hide();
+            QMessageBox::information(m_app->getMainWindow(),"GeoFill",
+                "No supported wall. Try a horizontal slice or review the tolerance, gap and minimum length.");
+            return;
+        }
+        const bool adjust=opt.gain>0 && opt.move>0;
+        std::unique_ptr<ccPointCloud> out;
+        if(adjust) {
+            out=std::make_unique<ccPointCloud>(QString("%1 | GeoFill Walls | FITTED XYZ").arg(cloud->getName()));
+            out->copyGlobalShiftAndScale(*cloud);
+            if(!out->reserve(n))throw std::bad_alloc();
+        }
+        std::vector<Quality> perWall(plan.walls.size());
+        Quality total;
+        unsigned moved=0,guarded=0;
+        for(unsigned i=0;i<n;++i) {
+            if(i%8192==0) {
+                progress.updateStatus("Checking wall residuals",.5+.49*i/n,i,n);
+                if(state.cancel.load())return;
+            }
+            const auto p=read(i);
+            const auto pr=project(plan,opt,p);
+            auto stored=asVector(pr.point);
+            Point q{stored.x,stored.y,stored.z};
+            double d=std::sqrt(dot(q-p,q-p));
+            if(d>opt.move) {q=p;stored=asVector(p);d=0;}
+            if(adjust)out->addPoint(stored);
+            if(pr.id<0)continue;
+            if(pr.protectedEdge)++guarded;
+            if(d>0)++moved;
+            const auto& w=plan.walls[pr.id];
+            const double before=w.residual(p)/scale,after=w.residual(q)/scale;
+            total.add(before,after,d/scale);perWall[pr.id].add(before,after,d/scale);
+        }
+        if(!total.count)throw std::runtime_error("No supported wall points.");
+        const double level=plan.level/scale-cloud->getGlobalShift().z;
+        progress.updateStatus("Ready",1,n,n,true);
+        if(state.cancel.load())return;
+        progress.hide();
+        const auto summary=QString("%1 segments | %2 estimated corners | Z %3 | matched %4 of %5 | moved %6 | protected %7\n"
+            "Fixed vertical planes: RMS %8 -> %9 cloud units. Internal fit only. Check the overlay before use.")
+            .arg(qulonglong(plan.walls.size())).arg(qulonglong(plan.corners.size())).arg(level,0,'f',4)
+            .arg(qulonglong(total.count)).arg(n).arg(moved).arg(guarded)
+            .arg(total.rms(total.before),0,'g',6).arg(total.rms(total.after),0,'g',6);
+        m_app->dispToConsole("[GeoFill] "+summary);
+        std::ostringstream csv;
+        csv.imbue(std::locale::classic());
+        csv<<std::setprecision(15)<<"wall,support,rms_before,rms_after,rms_move,max_move,global_z,x1,y1,x2,y2,units\n";
+        auto row=[&](const Quality& q){
+            csv<<','<<q.count<<',';
+            if(q.count) csv<<q.rms(q.before)<<','<<q.rms(q.after)<<','<<q.rms(q.movement)<<','<<q.peak;
+            else csv<<",,,";
+            csv<<','<<level;
+        };
+        csv<<"total";row(total);csv<<",,,,,cloud_units\n";
+        for(std::size_t i=0;i<perWall.size();++i) {
+            const auto& w=plan.walls[i];
+            const auto a=geofill::ui::global(*cloud,w.at(w.start,plan.level));
+            const auto b=geofill::ui::global(*cloud,w.at(w.end,plan.level));
+            csv<<i+1;row(perWall[i]);csv<<','<<a.x<<','<<a.y<<','<<b.x<<','<<b.y<<",cloud_units\n";
+        }
+        if(!geofill::ui::inspect(m_app->getMainWindow(),*cloud,adjust?*out:*cloud,summary,csv.str(),&plan))return;
+        auto group=std::make_unique<ccHObject>(QString("%1 | GeoFill 0.4.0 | Estimated walls").arg(cloud->getName()));
+        if(out)attach(*group,std::move(out));
+        addFeatures(*group,*cloud,plan);
+        group->setDisplay_recursive(cloud->getDisplay());
+        m_app->addToDB(group.release());
+    } catch(const std::exception& e) {
         m_app->dispToConsole(QString("[GeoFill] %1").arg(QString::fromUtf8(e.what())),ccMainAppInterface::ERR_CONSOLE_MESSAGE);
     }
 }

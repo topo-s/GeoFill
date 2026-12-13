@@ -14,6 +14,10 @@ public:
 private:
     QAction* action = nullptr;
     QAction* clean = nullptr;
+    QAction* walls = nullptr;
+    QAction* compare = nullptr;
+    void fitWalls();
+    void compareClouds();
     void filterCloud();
     void run();
 };

@@ -2,7 +2,7 @@
   "type": "Standard",
   "name": "GeoFill",
   "icon": ":/CC/plugin/GeoFill/icon.svg",
-  "description": "GeoFill 0.3.0 - Parallel 3D denoising with overlapping blocks, progress, cancellation, RAM and timing. IDW for DTM gaps.",
+  "description": "GeoFill 0.4.0 - Edge protection, wall fitting, corners, line extraction, DXF, RMS and synchronized comparison. Includes IDW for DTM gaps.",
   "authors": [
     {
       "name": "Adrian Mihai Stremțan"

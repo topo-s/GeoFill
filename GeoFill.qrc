@@ -1,0 +1,4 @@
+<RCC><qresource prefix="/CC/plugin/GeoFill">
+  <file>info.json</file>
+  <file>icon.svg</file>
+</qresource></RCC>

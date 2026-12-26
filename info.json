@@ -2,7 +2,7 @@
   "type": "Standard",
   "name": "GeoFill",
   "icon": ":/CC/plugin/GeoFill/icon.svg",
-  "description": "GeoFill 0.4.0 - Edge protection, wall fitting, corners, line extraction, DXF, RMS and synchronized comparison. Includes IDW for DTM gaps.",
+  "description": "GeoFill 0.5.0 - Wall denoising with edge protection, 3D denoising, wall fitting, corners, DXF, RMS, synchronized comparison and DTM gap filling.",
   "authors": [
     {
       "name": "Adrian Mihai Stremțan"

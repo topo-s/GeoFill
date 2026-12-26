@@ -45,7 +45,7 @@ class PairView final : public QWidget {
     QPointF last,pan,middle;
     double zoom=1,spanX=1,spanY=1;
     int view=0;
-    bool overlay=true;
+    bool overlay=true,highlight=false;
     QPointF xy(Point p) const {
         return {view==2?p.y:p.x,view==0?-p.y:-p.z};
     }
@@ -90,6 +90,7 @@ public:
         update();
     }
     void showLines(bool on){overlay=on;update();}
+    void showMovement(bool on){highlight=on;update();}
 protected:
     void wheelEvent(QWheelEvent* e) override {
         const double next=std::clamp(zoom*std::pow(1.2,e->angleDelta().y()/120.),.5,5000.);
@@ -111,13 +112,23 @@ protected:
             painter.setClipRect(side*w,30,w-1,height()-30);
             const auto screen=[&](Point p){return (xy(p)-middle)*factor+center(side)+pan;};
             painter.setPen(QPen(QColor("#163449"),1));
-            std::vector<QPointF> visible;
+            std::vector<QPointF> visible,moved;
             visible.reserve(samples[side].size());
-            for(auto p:samples[side]){
+            for(std::size_t i=0;i<samples[side].size();++i){
+                auto p=samples[side][i];
                 auto pt=screen(p);
-                if(pt.x()>=side*w && pt.x()<(side+1)*w && pt.y()>=30 && pt.y()<height())visible.push_back(pt);
+                if(pt.x()<side*w || pt.x()>=(side+1)*w || pt.y()<30 || pt.y()>=height()) continue;
+                if(side && highlight && samples[0].size()==samples[1].size()){
+                    auto d=p-samples[0][i];
+                    if(dot(d,d)>0){moved.push_back(pt);continue;}
+                }
+                visible.push_back(pt);
             }
             if(!visible.empty())painter.drawPoints(visible.data(),static_cast<int>(visible.size()));
+            if(!moved.empty()){
+                painter.setPen(QPen(QColor("#d64f0a"),2));
+                painter.drawPoints(moved.data(),static_cast<int>(moved.size()));
+            }
             if(side && overlay && view==0) {
                 painter.setPen(QPen(QColor("#00836b"),2));
                 for(auto& line:lines)painter.drawLine(screen(line.first),screen(line.second));
@@ -134,9 +145,10 @@ protected:
     }
 };
 inline bool inspect(QWidget* parent,const ccPointCloud& a,const ccPointCloud& b,
-                    const QString& summary,const std::string& csv={},const Plan* plan=nullptr) {
+                    const QString& summary,const std::string& csv={},const Plan* plan=nullptr,
+                    bool pairedFilter=false) {
     QDialog dlg(parent);
-    dlg.setWindowTitle("GeoFill 0.4.0 | Before / After");
+    dlg.setWindowTitle("GeoFill 0.5.0 | Before / After");
     dlg.resize(1080,680);
     auto* layout=new QVBoxLayout(&dlg);
     auto* header=new QLabel(QString("Before: %1\nAfter: %2\n%3").arg(a.getName(),b.getName(),summary));
@@ -151,10 +163,16 @@ inline bool inspect(QWidget* parent,const ccPointCloud& a,const ccPointCloud& b,
     auto* overlay=new QCheckBox("Lines and corners (XY)");
     overlay->setChecked(true);overlay->setVisible(plan!=nullptr);
     controls->addWidget(overlay);
+    auto* highlight=new QCheckBox("Moved points in orange (3D)");
+    highlight->setVisible(pairedFilter);
+    highlight->setChecked(pairedFilter);
+    controls->addWidget(highlight);
     controls->addStretch();
     controls->addWidget(new QLabel("Wheel: zoom   |   Drag: pan   |   Preview up to 250k points per pane"));
     layout->addLayout(controls);
     auto* view=new PairView(a,b,plan,&dlg);
+    view->showMovement(pairedFilter);
+    QObject::connect(highlight,&QCheckBox::toggled,view,&PairView::showMovement);
     layout->addWidget(view,1);
     QObject::connect(orientation,&QComboBox::currentIndexChanged,view,&PairView::reset);
     QObject::connect(reset,&QPushButton::clicked,&dlg,[=]{view->reset(orientation->currentIndex());});

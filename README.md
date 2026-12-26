@@ -1,8 +1,27 @@
-# GeoFill 0.4.0
+# GeoFill 0.5.0
 
 Plugin pentru CloudCompare 2.14.beta · Windows x64 · C++17 · Qt 6 · GPL-3.0-or-later
 
 Autor **Adrian Mihai Stremțan**. [Descărcări](https://github.com/topo-s/GeoFill/releases) · [Cod sursă](https://github.com/topo-s/GeoFill)
+
+## Reducerea zgomotului pe pereți în 0.5.0
+
+1. Selectează un nor XYZ original și deschide **Plugins → GeoFill → Denoise walls**. Pentru prima probă folosește un decupaj cu o fațadă și un colț. Pentru extragerea liniilor și colțurilor există în continuare comanda separată **Walls, lines and corners**.
+2. Pentru date în metri cu axa Z verticală pornește cu valorile implicite din tabel. Parametrii de distanță se exprimă în unitățile norului. Pentru o scanare înclinată introdu componentele direcției verticale în sistemul XYZ al norului. Filtrul normalizează vectorul fără să rotească datele.
+3. Lasă **Before / After and RMS report** activ. În dreapta, punctele portocalii au fost deplasate în 3D, inclusiv perpendicular pe vederea curentă. Debifează **Moved points in orange (3D)** pentru comparația la culoare identică. Marcajul este disponibil la filtrarea pereților și la Denoise 3D, unde corespondența punctelor este cunoscută.
+4. Rezultatul este un nor XYZ separat cu Global Shift și Global Scale păstrate. Câmpul scalar **GeoFill movement** arată deplasarea 3D. Originalul rămâne în DB Tree cu atributele sale. Anularea în timpul calculului nu adaugă un nor parțial.
+
+| Parametru | Implicit | Rol |
+|---|---:|---|
+| Cell size | 0,10 | Latura celulei de analiză. Vecinătățile au câte 3 și 5 celule pe axă. |
+| Up vector | 0, 0, 1 | Normala unui perete acceptat trebuie să fie aproape perpendiculară pe această direcție. |
+| Max movement | 0,010 | Limita 3D per punct, cel mult 15% din latura celulei. |
+| Strength | 0,75 | Fracția din distanța la plan, înainte de limitare. |
+| CPU threads | Auto | Numărul maxim de fire pentru analiza celulelor. |
+
+Protecția muchiilor este permanent activă. Filtrul compară normalele la două scări, cere sprijin în opt sectoare și respinge zonele cu două straturi distincte detectate. Punctele din afara zonelor acceptate rămân pe loc. Corecția scade progresiv la zero între 25% și 40% din latura celulei. Un gard sau o ușă cu geometrie de perete poate fi filtrată. Verifică detaliile fine și muchiile în secțiuni înainte de utilizare.
+
+**Save RMS CSV** include numărul de puncte deplasate, deplasarea maximă și RMS, setările și suportul planelor. RMS de ajustare folosește aceleași plane estimate din sursă și aceleași puncte eligibile înainte și după rotunjirea XYZ. Valoarea descrie dispersia locală. Precizia absolută necesită o referință externă.
 
 ## Primul test pe o clădire
 
@@ -37,7 +56,7 @@ Colțurile sunt intersecții ale planelor verticale în proiecție XY. Cer un un
 
 ## Instalare Windows
 
-Închide CloudCompare. Păstrează DLL-ul anterior în afara directorului plugins și copiază noul GeoFill.dll acolo. Redeschide aplicația și verifică titlul GeoFill 0.4.0 în Denoise 3D. Compilarea vizează Qt 6.8.3, MSVC 2022 x64 și revizia CloudCompare menționată mai jos. Verifică întâi un nor de probă.
+Închide CloudCompare. Păstrează DLL-ul anterior în afara directorului plugins și copiază noul GeoFill.dll acolo. Redeschide aplicația și verifică titlul GeoFill 0.5.0 în Denoise 3D. Compilarea vizează Qt 6.8.3, MSVC 2022 x64 și revizia CloudCompare menționată mai jos. Verifică întâi un nor de probă.
 
 
 ## Procesarea pe blocuri introdusă în 0.3.0
@@ -147,6 +166,8 @@ Editează sursele din rădăcina GeoFill. Scriptul rescrie copia de lucru din wo
 Survey.h conține detecția și exportul. Inspect.h conține previzualizarea. Denoise.h conține filtrul 3D. Grid.h conține interpolarea IDW. GeoFill.cpp și GeoFill.h gestionează interfața. CMakeLists.txt, GeoFill.qrc și info.json înregistrează pluginul. Pentru test local cu GCC rulează din rădăcina proiectului pe Linux sau WSL.
 
 ```bash
+g++ -std=c++17 -Wall -Wextra -Werror -pedantic -O3 -pthread tests/wall_filter.cpp -o /tmp/geofill-wall-filter
+/tmp/geofill-wall-filter
 g++ -std=c++17 -Wall -Wextra -Werror -pedantic -O2 tests/grid.cpp -o /tmp/geofill-test
 /tmp/geofill-test
 g++ -std=c++17 -Wall -Wextra -Werror -pedantic -O3 -pthread tests/edges.cpp -o /tmp/geofill-edges
